@@ -68,7 +68,8 @@ public class SetupMenuController : MonoBehaviour
         float time = 0.0f;
         if (IsValidInput(out time))
         {
-            mainMenu.StartTimer(time, taskNameText.text);
+            string taskName = taskNameText.text.Replace("\u200B", "").Trim();
+            mainMenu.StartTimer(time, taskName);
             MenuManager.Instance.TurnMenuOff(MenuIndexes.Setup, MenuIndexes.Main, true);
         }
     }
