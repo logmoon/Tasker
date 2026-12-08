@@ -1,5 +1,5 @@
-﻿// 	Copyright (c) 2019 Keiwan Donyagard
-// 
+// 	Copyright (c) 2019 Keiwan Donyagard
+//
 //  This Source Code Form is subject to the terms of the Mozilla Public
 //  License, v. 2.0. If a copy of the MPL was not distributed with this
 //  file, You can obtain one at http://mozilla.org/MPL/2.0/.
@@ -12,20 +12,13 @@ using System.IO;
 using System.Linq;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
-using System.Windows.Forms;
-using Ookii.Dialogs;
 using UnityEngine;
 
 namespace Keiwando.NFSO {
 
+	// Windows dialogs now go through Win32FileDialog (comdlg32.dll via P/Invoke)
+	// instead of the old managed dialog libraries, which IL2CPP cannot link.
 	public class NativeFileSOWindows: INativeFileSODesktop {
-
-		private class Win32Window: IWin32Window {
-			public Win32Window(IntPtr ptr) {
-				Handle = ptr;
-			}
-			public IntPtr Handle { get; set; }
-		}
 
 		[DllImport("user32.dll")]
 		private static extern IntPtr GetActiveWindow();
@@ -37,10 +30,10 @@ namespace Keiwando.NFSO {
 
 		private bool isBusy = false;
 
-		public void OpenFile(SupportedFileType[] fileTypes, Action<bool, OpenedFile> onCompletion) { 
+		public void OpenFile(SupportedFileType[] fileTypes, Action<bool, OpenedFile> onCompletion) {
 
 			var openedFiles = OpenFilesSync(fileTypes, false);
-		
+
 			if (onCompletion != null) {
 				if (openedFiles.Length > 0) {
 					onCompletion(true, openedFiles[0]);
@@ -54,17 +47,17 @@ namespace Keiwando.NFSO {
 			OpenFiles(supportedTypes, true, "", "", onCompletion);
 		}
 
-		public void SaveFile(FileToSave file) { 
-			
+		public void SaveFile(FileToSave file) {
+
 			SaveFile(file, "", "");
 		}
 
 		// MARK: - INativeFileSODesktop
 
 		public void OpenFiles(SupportedFileType[] fileTypes, bool canSelectMultiple,
-					   		  string title, string directory, 
+					   		  string title, string directory,
 					   		  Action<bool, OpenedFile[]> onCompletion) {
-			
+
 			var openedFiles = OpenFilesSync(fileTypes, canSelectMultiple, title, directory);
 			isBusy = false;
 			var filesWereOpened = openedFiles.Length != 0;
@@ -73,12 +66,12 @@ namespace Keiwando.NFSO {
 			}
 		}
 
-		public OpenedFile[] OpenFilesSync(SupportedFileType[] fileTypes, bool canSelectMultiple = true, 
-								   		  string title = "", string directory = "") {			
+		public OpenedFile[] OpenFilesSync(SupportedFileType[] fileTypes, bool canSelectMultiple = true,
+								   		  string title = "", string directory = "") {
 
 			var paths = SelectOpenPathsSync(fileTypes, canSelectMultiple, title, directory);
 			var openedFiles = new List<OpenedFile>();
-			
+
 			foreach (var path in paths) {
 				var file = NativeFileSOMacWin.FileFromPath(path);
 				if (file != null) {
@@ -93,13 +86,13 @@ namespace Keiwando.NFSO {
 		public void SelectOpenPaths(SupportedFileType[] fileTypes, bool canSelectMultiple,
 							 		string title, string directory,
 							 		Action<bool, string[]> onCompletion) {
-			
+
 			var paths = SelectOpenPathsSync(fileTypes, canSelectMultiple, title, directory);
 			isBusy = false;
 			if (onCompletion != null) {
 				var pathsSelected = paths.Length != 0;
 				onCompletion(pathsSelected, paths);
-			} 
+			}
 		}
 
 		public string[] SelectOpenPathsSync(SupportedFileType[] fileTypes, bool canSelectMultiple = true,
@@ -108,25 +101,13 @@ namespace Keiwando.NFSO {
 			if (isBusy) { return _noPaths; }
 			isBusy = true;
 
-			var dialog = new VistaOpenFileDialog();
-			
-			dialog.Multiselect = canSelectMultiple;
-			dialog.Title = title;
-
-			if (string.IsNullOrEmpty(directory)) {
-				dialog.RestoreDirectory = true;
-			} else {
-				dialog.FileName = EnsureStringEndsWith(directory, Path.DirectorySeparatorChar.ToString());
-			}
-			
-			if (fileTypes != null && fileTypes.Length > 0) {
-				dialog.Filter = EncodeFilters(fileTypes);
-			}
-
-			var result = dialog.ShowDialog(new Win32Window(GetActiveWindow()));
+			// Single selection only (canSelectMultiple is ignored); Tasker never opens multiple files.
+			var filter = (fileTypes != null && fileTypes.Length > 0) ? EncodeFilters(fileTypes) : null;
+			var path = Win32FileDialog.Open(GetActiveWindow(), filter, title,
+			                                string.IsNullOrEmpty(directory) ? null : directory);
 			isBusy = false;
 
-			return result == DialogResult.OK ? dialog.FileNames : _noPaths;
+			return path != null ? new[] { path } : _noPaths;
 		}
 
 		public void SaveFile(FileToSave file, string title, string directory) {
@@ -134,32 +115,14 @@ namespace Keiwando.NFSO {
 			if (isBusy) return;
 			isBusy = true;
 
-			var dialog = new VistaSaveFileDialog();
-			
-			if (string.IsNullOrEmpty(directory)) {
-				dialog.RestoreDirectory = true;
-				dialog.FileName = file.Name;
-			} else {
-				dialog.FileName = CreateFilenameForSaveDialog(directory, file.Name);
-			}
-
-			dialog.DefaultExt = file.Extension;
-			if (dialog.DefaultExt.Length > 0) {
-				dialog.AddExtension = true;
-				dialog.SupportMultiDottedExtensions = true;
-			}
-			if (file.FileType != null) {
-				dialog.Filter = EncodeFilters(new []{ file.FileType });
-			}
-
-			dialog.Title = title;
-
-			var result = dialog.ShowDialog(new Win32Window(GetActiveWindow()));
+			var startName = string.IsNullOrEmpty(directory) ? file.Name : CreateFilenameForSaveDialog(directory, file.Name);
+			var filter = file.FileType != null ? EncodeFilters(new[] { file.FileType }) : null;
+			var path = Win32FileDialog.Save(GetActiveWindow(), filter, title, startName, file.Extension);
 			isBusy = false;
-			if (result == DialogResult.OK) {
-				NativeFileSOMacWin.SaveFileToPath(file, dialog.FileName);
+
+			if (path != null) {
+				NativeFileSOMacWin.SaveFileToPath(file, path);
 			}
-			dialog.Dispose();
 		}
 
 		public void SelectSavePath(FileToSave file,
@@ -179,7 +142,7 @@ namespace Keiwando.NFSO {
 				return SelectSavePathSync(new SupportedFileType[] { file.FileType }, file.Name, title, directory);
 		}
 
-		public void SelectSavePath(SupportedFileType[] fileTypes, 
+		public void SelectSavePath(SupportedFileType[] fileTypes,
 												string defaultFileName,
 												string title,
 												string directory,
@@ -188,7 +151,7 @@ namespace Keiwando.NFSO {
 			var path = SelectSavePathSync(fileTypes, defaultFileName, title, directory);
 			if (onCompletion != null) {
 				onCompletion(path != null, path);
-			}		
+			}
 		}
 
 		public string SelectSavePathSync(SupportedFileType[] fileTypes,
@@ -199,31 +162,16 @@ namespace Keiwando.NFSO {
 			if (isBusy) { return null; }
 			isBusy = true;
 
-			var dialog = new VistaSaveFileDialog();
-
-			if (string.IsNullOrEmpty(directory)) {
-				dialog.RestoreDirectory = true;
-				dialog.FileName = defaultFileName;
-			} else {
-				dialog.FileName = CreateFilenameForSaveDialog(directory, defaultFileName);
-			}
-
+			var startName = string.IsNullOrEmpty(directory) ? defaultFileName : CreateFilenameForSaveDialog(directory, defaultFileName);
+			string filter = null, ext = null;
 			if (fileTypes.Length > 0) {
-				dialog.DefaultExt = fileTypes[0].Extension;
-
-				dialog.Filter = EncodeFilters(fileTypes);
+				filter = EncodeFilters(fileTypes);
+				ext = fileTypes[0].Extension;
 			}
-			if (dialog.DefaultExt.Length > 0) {
-				dialog.AddExtension = true;
-				dialog.SupportMultiDottedExtensions = true;
-			}
-
-			dialog.Title = title;
-
-			var result = dialog.ShowDialog(new Win32Window(GetActiveWindow()));
+			var path = Win32FileDialog.Save(GetActiveWindow(), filter, title, startName, ext);
 			isBusy = false;
 
-			return result == DialogResult.OK ? dialog.FileName : null;
+			return path;
 		}
 
 		// MARK: - Private Helpers
